@@ -73,6 +73,18 @@
   .signal-row .badge.buy{background:rgba(38,194,129,.18);color:var(--green);}
   .signal-row .badge.sell{background:rgba(240,84,84,.18);color:var(--red);}
   .signal-row .time{color:var(--sub);font-size:11px;margin-top:2px;}
+  .signal-row .sig-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;line-height:1.5;}
+  .signal-row .grade{font-size:11px;font-weight:700;color:var(--yellow);border:1px solid var(--yellow);border-radius:5px;padding:0 5px;}
+  .signal-row .out{font-size:11px;font-weight:600;margin-left:auto;}
+  .signal-row .out.tp{color:var(--green);} .signal-row .out.sl{color:var(--red);} .signal-row .out.open{color:var(--sub);}
+  .signal-row .plan{font-size:12px;margin-top:4px;line-height:1.55;color:var(--text);}
+  .signal-row .plan b{font-variant-numeric:tabular-nums;} .signal-row .plan b.r{color:var(--red);} .signal-row .plan b.g{color:var(--green);}
+  .signal-row .chks{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;}
+  .signal-row .chk{font-size:11px;border-radius:5px;padding:2px 6px;background:var(--panel2);color:var(--sub);}
+  .signal-row .chk small{color:var(--sub);font-size:10px;}
+  .signal-row .chk.ok{color:var(--green);} .signal-row .chk.ng{color:var(--red);}
+  .signal-status{font-size:12px;margin:2px 0 8px;}
+  .signal-status .st-hot{color:var(--yellow);font-weight:700;} .signal-status .st-wait{color:var(--sub);}
   .signal-toggle{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:12px;color:var(--sub);}
   .signal-toggle label{display:flex;align-items:center;gap:6px;cursor:pointer;}
   .alert-form{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;}
@@ -145,13 +157,16 @@
   </div>
 
   <section class="card">
-    <h2>エントリーシグナル(自動検出)</h2>
+    <h2>エントリー候補(確定足のみ判定)</h2>
     <div class="signal-toggle">
-      <label><input type="checkbox" id="signal-notify-toggle"> シグナル発生時に通知する</label>
+      <label><input type="checkbox" id="signal-notify-toggle"> 新しい候補が出たら通知する</label>
     </div>
+    <div id="signal-status" class="signal-status"></div>
     <div id="signal-list"><div class="empty">まだシグナルはありません</div></div>
-    <div class="detail" style="color:var(--sub);font-size:11px;margin-top:6px;">
-      検出中の水平線・トレンドライン・チャネル・レンジの境界に価格が接近し、反発/反落を示すローソク足(または明確なブレイク)が出た場合に表示します。あくまで過去のパターンに基づく参考シグナルで、エントリーを保証するものではありません。
+    <div id="signal-stats" class="detail" style="color:var(--sub);font-size:11px;margin-top:8px;"></div>
+    <div class="detail" style="color:var(--sub);font-size:11px;margin-top:6px;line-height:1.6;">
+      チャートの矢印は、その時点までのデータだけで再計算した過去の候補です(✓=利確に先に到達、✗=損切りに先に到達)。<br>
+      条件の数は「判断を整理するためのチェック項目」の充足数で、勝つ確率ではありません。2018〜2026年・28通貨ペアの検証では、水平線の反発・トレンドライン反発・レンジ抜けなどは、単独ではランダムな入場を上回りませんでした。使い方の軸は、(1)入る前に損切り・利確を決める (2)条件が揃わなければ見送る (3)ロットを損切り幅から逆算する、の3点です。
     </div>
   </section>
 
@@ -204,6 +219,11 @@
       <label>水平線の許容誤差 (%)</label>
       <input type="number" id="sr-tolerance" min="0.02" max="1" step="0.01" value="0.12">
     </div>
+    <div class="field row2">
+      <div><label>口座残高(円)</label><input type="number" id="balance-input" min="10000" step="1000" value="150000"></div>
+      <div><label>1回のリスク(%)</label><input type="number" id="risk-input" min="0.1" max="5" step="0.1" value="0.5"></div>
+    </div>
+    <div class="hint" style="margin:-8px 0 14px;font-size:11px;color:var(--sub);">推奨ロットの計算に使います。損切り到達時でも維持率150%以上になるよう上限をかけます(1ロット=10万通貨・レバ25倍)。</div>
     <div class="modal-actions">
       <button class="btn-ghost" id="settings-cancel">閉じる</button>
       <button class="btn-primary" id="settings-save">保存して再読込</button>
@@ -229,6 +249,8 @@ const LS = {
   notifiedSignalKeys: "usdjpy_notified_signal_keys",
   signalNotify: "usdjpy_signal_notify",
   priceRefreshMs: "usdjpy_price_refresh_ms",
+  balance: "usdjpy_balance",
+  riskPct: "usdjpy_risk_pct",
 };
 
 const TIMEFRAMES = [
@@ -243,10 +265,14 @@ const TIMEFRAMES = [
 const state = {
   timeframe: localStorage.getItem(LS.timeframe) || "15min",
   candles: [],           // {time, open, high, low, close}
-  overlays: loadJSON(LS.overlays, { ma: true, bb: false, sr: true, trend: true, range: true, channel: true }),
+  overlays: Object.assign({ plan: true, marks: true, weak: false }, loadJSON(LS.overlays, { ma: true, bb: false, sr: true, trend: true, range: true, channel: true })),
   alerts: loadJSON(LS.alerts, []),
   entrySignals: loadJSON(LS.entrySignals, []),       // 表示用: 直近検出したシグナルの履歴(新しい順)
   notifiedSignalKeys: loadJSON(LS.notifiedSignalKeys, []), // 通知済みシグナルの重複発火防止キー
+  htf: null,             // 上位足 {tf, candles, fetchedAt, memo}
+  signals: [],           // 確定足だけで再計算したシグナル(古い順)
+  completedLen: 0,
+  sigKey: "",
   lastPrice: null,
   prevClose: null,
   refreshTimer: null,
@@ -501,23 +527,27 @@ function isBearishReversal(c) {
 
 // 検出済みの水平線・トレンドライン・チャネル・レンジの「境界」に価格が接近し、
 // 反発/反落ローソク足またはブレイクが出た場合をエントリーシグナル候補として返す。
+// 判定は引数 candles の「最後の足」で行う(呼び出し側で確定足だけを渡すこと)。
 // あくまでルールベースの参考シグナルであり、エントリーを保証するものではない。
 function detectEntrySignals(candles, levels, trendlines, channel, ranges) {
   if (candles.length < 3) return [];
   const last = candles[candles.length - 1];
   const lastIndex = candles.length - 1;
-  const tol = last.close * (getSrTolerancePct() / 100) * 1.5; // 水平線検出より少し広めの接近許容
+  // 接近許容は価格の%ではなくATR基準にする(%だと短い足で広すぎ、「触れていない」位置まで反応扱いになるため)
+  const atrNow = atrArr(candles)[lastIndex];
+  const tol = atrNow ? 0.5 * atrNow : last.close * (getSrTolerancePct() / 100) * 1.5;
+  const brkTol = atrNow ? 0.2 * atrNow : tol;
   const signals = [];
 
   // 水平サポート/レジスタンスへのタッチ+反発/反落
   for (const lvl of levels) {
     if (Math.abs(last.low - lvl.price) <= tol && isBullishReversal(last) && last.close >= lvl.price) {
-      signals.push({ type: "sr_bounce", dir: "buy", time: last.time, price: lvl.price,
-        label: `水平サポート ${fmtPrice(lvl.price)} 付近で反発の買いシグナル` });
+      signals.push({ type: "sr_bounce", dir: "buy", price: lvl.price, touches: lvl.touches.length,
+        label: `水平サポート ${fmtPrice(lvl.price)} 付近で反発` });
     }
     if (Math.abs(last.high - lvl.price) <= tol && isBearishReversal(last) && last.close <= lvl.price) {
-      signals.push({ type: "sr_reject", dir: "sell", time: last.time, price: lvl.price,
-        label: `水平レジスタンス ${fmtPrice(lvl.price)} 付近で反落の売りシグナル` });
+      signals.push({ type: "sr_reject", dir: "sell", price: lvl.price, touches: lvl.touches.length,
+        label: `水平レジスタンス ${fmtPrice(lvl.price)} 付近で反落` });
     }
   }
 
@@ -529,28 +559,217 @@ function detectEntrySignals(candles, levels, trendlines, channel, ranges) {
     const val = lineValueAt(l, lastIndex);
     if (val == null) continue;
     if (l.kind === "support" && Math.abs(last.low - val) <= tol && isBullishReversal(last)) {
-      signals.push({ type: "trend_bounce", dir: "buy", time: last.time, price: val,
-        label: `上昇トレンドライン付近(${fmtPrice(val)})で反発の買いシグナル` });
+      signals.push({ type: "trend_bounce", dir: "buy", price: val,
+        label: `上昇トレンドライン付近(${fmtPrice(val)})で反発` });
     }
     if (l.kind === "resistance" && Math.abs(last.high - val) <= tol && isBearishReversal(last)) {
-      signals.push({ type: "trend_reject", dir: "sell", time: last.time, price: val,
-        label: `下降トレンドライン付近(${fmtPrice(val)})で反落の売りシグナル` });
+      signals.push({ type: "trend_reject", dir: "sell", price: val,
+        label: `下降トレンドライン付近(${fmtPrice(val)})で反落` });
     }
   }
 
-  // レンジのブレイクアウト
+  // レンジのブレイクアウト(確定足の終値が境界を超えた場合)
   for (const r of ranges) {
-    if (last.close > r.top + tol) {
-      signals.push({ type: "range_break_up", dir: "buy", time: last.time, price: r.top,
-        label: `レンジ上限 ${fmtPrice(r.top)} を上抜けブレイク` });
+    const len = r.endIndex - r.startIndex;
+    if (last.close > r.top + brkTol) {
+      signals.push({ type: "range_break_up", dir: "buy", price: r.top, rangeLen: len,
+        label: `レンジ上限 ${fmtPrice(r.top)} を上抜け` });
     }
-    if (last.close < r.bottom - tol) {
-      signals.push({ type: "range_break_down", dir: "sell", time: last.time, price: r.bottom,
-        label: `レンジ下限 ${fmtPrice(r.bottom)} を下抜けブレイク` });
+    if (last.close < r.bottom - brkTol) {
+      signals.push({ type: "range_break_down", dir: "sell", price: r.bottom, rangeLen: len,
+        label: `レンジ下限 ${fmtPrice(r.bottom)} を下抜け` });
     }
   }
 
   return signals;
+}
+
+/* ============================== 売買計画・チェックリスト・過去シグナルの再生 ============================== */
+const TF_SEC = { "1min": 60, "5min": 300, "15min": 900, "1h": 3600, "4h": 14400, "1day": 86400 };
+const TF_JP = { "1min": "1分足", "5min": "5分足", "15min": "15分足", "1h": "1時間足", "4h": "4時間足", "1day": "日足" };
+// 上位足の対応(15分足を見ているときは4時間足、など)
+const HTF_MAP = { "1min": "15min", "5min": "1h", "15min": "4h", "1h": "1day", "4h": "1day", "1day": null };
+const PIP = 0.01;           // USDJPY 1pips
+const LOT_UNITS = 100000;   // 1ロット=10万通貨(OANDA MT5のUSDJPY)
+const LEVERAGE = 25;        // 日本の個人口座の上限
+const MIN_MARGIN_LEVEL = 1.5; // 損切り到達時でも維持率150%以上(ライブEAと同じガード)
+const REPLAY_BARS = 150;    // 過去何本分のシグナルを再計算して印を出すか
+const OUTCOME_HOLD = 48;    // 結果判定の最大保有本数
+
+function atrArr(candles, period = 14) {
+  const out = new Array(candles.length).fill(null);
+  let sum = 0;
+  for (let i = 1; i < candles.length; i++) {
+    const c = candles[i], p = candles[i - 1];
+    const tr = Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
+    if (i <= period) { sum += tr; if (i === period) out[i] = sum / period; }
+    else out[i] = (out[i - 1] * (period - 1) + tr) / period;
+  }
+  return out;
+}
+
+// MA20/MA50の位置関係と傾きによる方向判定(buildTrendCommentと同じ基準)
+function trendKindOf(candles) {
+  if (candles.length < 55) return null;
+  const closes = candles.map(c => c.close);
+  const last = closes.length - 1;
+  const m20 = sma(closes, 20), m50 = sma(closes, 50);
+  if (m20[last] == null || m50[last] == null || m20[last - 5] == null) return null;
+  const slope = m20[last] - m20[last - 5];
+  if (m20[last] > m50[last] && slope > 0) return "up";
+  if (m20[last] < m50[last] && slope < 0) return "down";
+  return "flat";
+}
+
+function analyzeCandles(cs) {
+  const pivots = findPivots(cs, 5, 5);
+  const levels = detectHorizontalLevels(pivots, cs, { tolerancePct: getSrTolerancePct(), keep: getSrCount() });
+  const trendlines = detectTrendlines(cs, pivots);
+  return { levels, trendlines, channel: detectChannel(trendlines), ranges: detectRanges(cs) };
+}
+
+// 形成中(まだ確定していない)最新足を除く。ヒゲや終値が確定していない足でシグナルを出さないため。
+function completedCandles(candles, tf) {
+  if (!candles.length) return candles;
+  const last = candles[candles.length - 1];
+  return (Date.now() / 1000 < last.time + TF_SEC[tf]) ? candles.slice(0, -1) : candles;
+}
+
+// 指定時刻までに確定している上位足データから、上位足の方向と節目を求める(未来のデータは使わない)
+function htfContextFor(barCloseTime) {
+  const h = state.htf;
+  if (!h || !h.candles.length) return null;
+  const sec = TF_SEC[h.tf];
+  let lo = 0, hi = h.candles.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (h.candles[mid].time + sec <= barCloseTime) lo = mid + 1; else hi = mid; }
+  const n = lo;
+  if (n < 55) return null;
+  if (!h.memo.has(n)) {
+    const sl = h.candles.slice(0, n);
+    const an = analyzeCandles(sl);
+    h.memo.set(n, { trend: trendKindOf(sl), levels: an.levels.map(l => l.price), tf: h.tf });
+  }
+  return h.memo.get(n);
+}
+
+function getBalance() { return parseFloat(localStorage.getItem(LS.balance) || "150000"); }
+function getRiskPct() { return parseFloat(localStorage.getItem(LS.riskPct) || "0.5"); }
+
+// シグナルに「損切り・利確・チェックリスト・推奨ロット」を付ける。cs は確定足のみ(最後の足=シグナル足)。
+function decorateSignal(sig, cs, an) {
+  const i = cs.length - 1, last = cs[i];
+  const atr = atrArr(cs)[i];
+  if (!atr) return null;
+  const sgn = sig.dir === "buy" ? 1 : -1;
+  const entry = last.close; // 目安。実際の約定は次足始値になる
+  // 損切り: 想定が崩れる価格(反発足の安値/高値の外側。レンジ抜けは境界の内側へ戻った所)
+  const slRaw = sig.type.startsWith("range_break")
+    ? sig.price - sgn * 0.5 * atr
+    : (sgn > 0 ? Math.min(last.low, sig.price) - 0.25 * atr : Math.max(last.high, sig.price) + 0.25 * atr);
+  const rawDist = Math.abs(entry - slRaw);
+  const slDist = Math.max(rawDist, 0.8 * atr);
+  const sl = entry - sgn * slDist;
+  const closeTime = last.time + TF_SEC[state.timeframe];
+  const htf = htfContextFor(closeTime);
+
+  // 利確: 進行方向で最も近い節目(自分の足の水平線+上位足の水平線)。なければ2R
+  const cand = [...an.levels.map(l => ({ p: l.price, src: "水平線" })),
+                ...(htf ? htf.levels.map(p => ({ p, src: "上位足の水平線" })) : [])]
+    .filter(c => sgn * (c.p - entry) > 0.3 * slDist)
+    .sort((a, b) => sgn * (a.p - b.p));
+  const near = cand[0];
+  let tp, tpSrc;
+  if (near) { tp = near.p - sgn * 0.1 * atr; tpSrc = near.src; }
+  else { tp = entry + sgn * 2 * slDist; tpSrc = "2R(近くに節目なし)"; }
+  const rr = Math.abs(tp - entry) / slDist;
+
+  // チェックリスト(スライドの考え方を機械的に確認できる項目だけ。ok: true=満たす / false=満たさない / null=判定不可)
+  const checks = [];
+  if (htf && htf.trend) {
+    const jp = { up: "上昇", down: "下降", flat: "方向感なし" }[htf.trend];
+    const ok = htf.trend === "flat" ? null : ((htf.trend === "up") === (sgn > 0));
+    checks.push({ ok, label: "上位足の方向", note: `${TF_JP[htf.tf]}は${jp}` });
+  } else {
+    checks.push({ ok: null, label: "上位足の方向", note: "上位足データなし" });
+  }
+  const nearDist = near ? Math.abs(near.p - entry) : null;
+  checks.push({ ok: near ? nearDist >= 1.5 * slDist : true, label: "節目までの余地",
+    note: near ? `${near.src}まで${(nearDist / PIP).toFixed(1)}pips(損切り幅の${(nearDist / slDist).toFixed(1)}倍)` : "近くに節目なし" });
+  const closes = cs.map(c => c.close);
+  const m20 = sma(closes, 20)[i];
+  const ext = m20 == null ? null : sgn * (entry - m20) / atr;
+  checks.push({ ok: ext == null ? null : ext <= 2.5, label: "追いかけでない",
+    note: ext == null ? "MA未算出" : (ext > 0 ? `MA20から${ext.toFixed(1)}ATR伸びた位置` : `MA20の逆側(${Math.abs(ext).toFixed(1)}ATR)`) });
+  if (sig.type === "sr_bounce" || sig.type === "sr_reject") {
+    checks.push({ ok: sig.touches >= 3, label: "反応回数", note: `この水平線は${sig.touches}回反応` });
+  } else if (sig.type.startsWith("range_break")) {
+    checks.push({ ok: sig.rangeLen >= 20, label: "もみ合い期間", note: `${sig.rangeLen}本のレンジ` });
+  } else {
+    checks.push({ ok: null, label: "反応回数", note: "トレンドラインは回数を判定できません" });
+  }
+  const d = new Date(closeTime * 1000);
+  const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const rollover = mins >= 20 * 60 + 55 && mins <= 22 * 60 + 10; // NY17時前後(夏冬で±1時間)
+  checks.push({ ok: !rollover, label: "時間帯", note: rollover ? "ロールオーバー前後(スプレッド拡大)" : "通常の時間帯" });
+  checks.push({ ok: rawDist <= 2.5 * atr, label: "損切り幅",
+    note: `${(slDist / PIP).toFixed(1)}pips(${(slDist / atr).toFixed(1)}ATR)` });
+  const score = checks.filter(c => c.ok === true).length;
+  const total = checks.filter(c => c.ok !== null).length;
+
+  // 推奨ロット: 損切り幅から逆算(リスク%)し、損切り到達時でも維持率150%以上になるよう上限をかける
+  const bal = getBalance(), riskYen = bal * getRiskPct() / 100;
+  const lossPerLot = slDist * LOT_UNITS;
+  const marginPerLot = entry * LOT_UNITS / LEVERAGE;
+  let lot = Math.floor(riskYen / lossPerLot * 100) / 100;
+  const lotCap = Math.floor(bal / (MIN_MARGIN_LEVEL * marginPerLot + lossPerLot) * 100) / 100;
+  const capped = lot > lotCap;
+  if (capped) lot = lotCap;
+  const margin = lot * marginPerLot;
+  const levelAtSl = lot > 0 ? (bal - lot * lossPerLot) / margin * 100 : null;
+
+  return { ...sig, time: last.time, closeTime, index: i, entry, sl, tp, tpSrc, rr, slDist, atr,
+    slPips: slDist / PIP, tpPips: Math.abs(tp - entry) / PIP, checks, score, total,
+    lot, capped, margin, levelAtSl, riskYen: lot * lossPerLot };
+}
+
+// 後続の足で損切り/利確のどちらに先に届いたかを判定(同じ足で両方なら損切り優先=保守的)
+function simOutcome(d, candles, startIdx) {
+  const sgn = d.dir === "buy" ? 1 : -1;
+  if (startIdx >= candles.length) return { status: "OPEN", R: null };
+  const e = candles[startIdx].open; // 約定は次足始値
+  const end = Math.min(candles.length, startIdx + OUTCOME_HOLD);
+  for (let j = startIdx; j < end; j++) {
+    const c = candles[j];
+    const hitSL = sgn > 0 ? c.low <= d.sl : c.high >= d.sl;
+    const hitTP = sgn > 0 ? c.high >= d.tp : c.low <= d.tp;
+    if (hitSL) return { status: "SL", R: sgn * (d.sl - e) / d.slDist, bars: j - startIdx + 1 };
+    if (hitTP) return { status: "TP", R: sgn * (d.tp - e) / d.slDist, bars: j - startIdx + 1 };
+  }
+  const cl = candles[end - 1].close;
+  const R = sgn * (cl - e) / d.slDist;
+  if (candles.length < startIdx + OUTCOME_HOLD) return { status: "OPEN", R };
+  return { status: "EXP", R, bars: OUTCOME_HOLD };
+}
+
+// 過去 REPLAY_BARS 本について「その時点までのデータだけ」でシグナルを再計算する(未来のデータは使わない)
+function replaySignals(candles) {
+  const out = [];
+  const lastSeen = {};
+  const startI = Math.max(70, candles.length - REPLAY_BARS);
+  for (let i = startI; i < candles.length; i++) {
+    const cs = candles.slice(0, i + 1);
+    const an = analyzeCandles(cs);
+    const raw = detectEntrySignals(cs, an.levels, an.trendlines, an.channel, an.ranges);
+    for (const s of raw) {
+      if (lastSeen[s.type] != null && i - lastSeen[s.type] < 8) continue; // 同種の連続発火を抑制
+      lastSeen[s.type] = i;
+      const d = decorateSignal(s, cs, an);
+      if (!d) continue;
+      d.outcome = simOutcome(d, candles, i + 1);
+      out.push(d);
+    }
+  }
+  return out;
 }
 
 // 現在のトレンド傾向を短い日本語コメントに要約する(MA・RSI・MACD・直近S/Rからのルールベース)
@@ -692,7 +911,7 @@ function scrollMainChartToLatest() {
   const candles = state.candles;
   if (!candles.length) return;
   const lastIndex = candles.length - 1;
-  const rightMargin = 2; // 最新足が軸ぎりぎりに張り付かないよう少し余白を持たせる
+  const rightMargin = 18; // 右側に余白を空ける(売買計画の損切り・利確ゾーンを描くため)
   const target = { from: lastIndex + rightMargin - lastVisibleSpan, to: lastIndex + rightMargin };
   // mainChartの変更だけではRSI/MACDへのイベント同期(syncTimeScales)が発火しないことが
   // あったため、3チャートとも直接設定する。ただしそのまま3つ設定すると各チャートの
@@ -851,6 +1070,8 @@ function drawOverlay() {
       drawLineForSegment(l.p1, l.p2, color, true);
     }
   }
+
+  drawPlan();
 }
 
 mainChart.timeScale().subscribeVisibleTimeRangeChange(() => drawOverlay());
@@ -904,6 +1125,7 @@ async function loadAll(showStatus = true) {
     if (showStatus) statusLeft.textContent = "更新中...";
     const candles = await fetchCandles(state.timeframe);
     state.candles = candles;
+    await ensureHtf();
     if (candles.length) {
       state.lastPrice = candles[candles.length - 1].close;
       state.prevClose = candles.length > 1 ? candles[candles.length - 2].close : null;
@@ -1031,14 +1253,193 @@ function formatRelativeTime(unixSeconds) {
 }
 
 /* ============================== エントリーシグナル(自動検出) ============================== */
+function fmtYen(v) { return "¥" + Math.round(v).toLocaleString("ja-JP"); }
+function signedPips(p) { return (p >= 0 ? "+" : "") + p.toFixed(1) + "pips"; }
+
+// 条件の充足が6割未満の「弱い候補」は、既定では印・一覧に出さない(チップ「弱い候補」でON)
+function visibleSignals() {
+  const all = state.signals || [];
+  if (state.overlays.weak) return all;
+  return all.filter(s => s.total > 0 && s.score / s.total >= 0.6);
+}
+
+const OUTCOME_LABEL = { TP: "利確に到達", SL: "損切りに到達", EXP: "時間切れ", OPEN: "進行中" };
+
 function renderSignalList() {
   const wrap = document.getElementById("signal-list");
-  if (!state.entrySignals.length) { wrap.innerHTML = `<div class="empty">まだシグナルはありません</div>`; return; }
-  wrap.innerHTML = state.entrySignals.slice(0, 15).map(s => `
+  const statusEl = document.getElementById("signal-status");
+  const sigs = visibleSignals();
+  const n = state.completedLen || 0;
+  if (statusEl) {
+    const lastSig = sigs[sigs.length - 1];
+    if (!state.candles.length) statusEl.innerHTML = "";
+    else if (lastSig && lastSig.index === n - 1) {
+      statusEl.innerHTML = `<span class="st-hot">確定足に新しいシグナル:${lastSig.dir === "buy" ? "買い" : "売り"}候補(条件 ${lastSig.score}/${lastSig.total})</span>`;
+    } else {
+      statusEl.innerHTML = `<span class="st-wait">今の確定足に条件を満たすシグナルはありません → 待つ</span>`;
+    }
+  }
+  if (!sigs.length) { wrap.innerHTML = `<div class="empty">過去${REPLAY_BARS}本の中にシグナルはありません</div>`; return; }
+  wrap.innerHTML = [...sigs].reverse().slice(0, 12).map(s => {
+    const o = s.outcome;
+    const oc = o.status === "TP" ? "tp" : o.status === "SL" ? "sl" : "open";
+    const rtxt = o.R == null ? "" : ` (${o.R >= 0 ? "+" : ""}${o.R.toFixed(1)}R)`;
+    const chk = s.checks.map(c => `<span class="chk ${c.ok === true ? "ok" : c.ok === false ? "ng" : "na"}" title="${c.note}">${c.ok === true ? "✓" : c.ok === false ? "✗" : "－"} ${c.label}<small> ${c.note}</small></span>`).join("");
+    const lotTxt = s.lot > 0
+      ? `推奨 ${s.lot.toFixed(2)}ロット(損切り時の損失 ${fmtYen(s.riskYen)} / 必要証拠金 ${fmtYen(s.margin)} / 損切り到達時の維持率 約${s.levelAtSl.toFixed(0)}%${s.capped ? " ※維持率ガードで縮小" : ""})`
+      : `ロット不足(最小0.01ロットでもリスク・維持率の上限を超えます)`;
+    return `
     <div class="signal-row">
-      <span class="badge ${s.dir}">${s.dir === "buy" ? "買い" : "売り"}</span>${s.label}
-      <div class="time">${formatRelativeTime(s.time)} ・ ${new Date(s.time * 1000).toLocaleString("ja-JP")}</div>
-    </div>`).join("");
+      <div class="sig-head"><span class="badge ${s.dir}">${s.dir === "buy" ? "買い" : "売り"}</span>${s.label}
+        <span class="grade">条件 ${s.score}/${s.total}</span><span class="out ${oc}">${OUTCOME_LABEL[o.status]}${rtxt}</span></div>
+      <div class="plan">エントリー目安 <b>${fmtPrice(s.entry)}</b> ／ 損切り <b class="r">${fmtPrice(s.sl)}</b>(${signedPips(-s.slPips)}) ／ 利確 <b class="g">${fmtPrice(s.tp)}</b>(${signedPips(s.tpPips)}・${s.tpSrc}) ／ RR ${s.rr.toFixed(1)}</div>
+      <div class="plan">${lotTxt}</div>
+      <div class="chks">${chk}</div>
+      <div class="time">${formatRelativeTime(s.closeTime)} ・ ${new Date(s.time * 1000).toLocaleString("ja-JP")}(足の始値時刻)</div>
+    </div>`;
+  }).join("");
+}
+
+// この画面の足データ内で、過去シグナルが損切り・利確のどちらに先に届いたか(件数が少ないので参考値)
+function renderSignalStats() {
+  const el = document.getElementById("signal-stats");
+  if (!el) return;
+  const done = visibleSignals().filter(s => s.outcome.status !== "OPEN");
+  if (!done.length) { el.innerHTML = ""; return; }
+  const w = done.filter(s => s.outcome.R > 0).length;
+  const sumR = done.reduce((a, s) => a + s.outcome.R, 0);
+  const hi = done.filter(s => s.total > 0 && s.score / s.total >= 0.7);
+  const lo = done.filter(s => !(s.total > 0 && s.score / s.total >= 0.7));
+  const fmt = (arr) => arr.length ? `${arr.filter(s => s.outcome.R > 0).length}勝/${arr.length}件` : "0件";
+  el.innerHTML = `この画面の直近${REPLAY_BARS}本での結果(参考): 全${done.length}件 ${w}勝 合計${sumR >= 0 ? "+" : ""}${sumR.toFixed(1)}R ／ 条件が揃った(7割以上)${fmt(hi)}・それ以外${fmt(lo)}。件数が少なく、将来の成績を示すものではありません。`;
+}
+
+function updateMarkers() {
+  const sigs = state.overlays.marks === false ? [] : visibleSignals();
+  const marks = sigs.map(s => ({
+    time: s.time,
+    position: s.dir === "buy" ? "belowBar" : "aboveBar",
+    color: s.dir === "buy" ? "#26c281" : "#f05454",
+    shape: s.dir === "buy" ? "arrowUp" : "arrowDown",
+    text: `${s.dir === "buy" ? "買" : "売"}${s.score}/${s.total}${s.outcome.status === "TP" ? " ✓" : s.outcome.status === "SL" ? " ✗" : ""}`,
+  })).sort((a, b) => a.time - b.time);
+  candleSeries.setMarkers(marks);
+}
+
+// 売買計画として表示するシグナル(最新の候補で、まだ損切り・利確に届いておらず、直近30本以内のもの)
+function activePlanSignal() {
+  if (state.overlays.plan === false) return null;
+  const sigs = visibleSignals();
+  const s = sigs[sigs.length - 1];
+  if (!s || s.outcome.status !== "OPEN" || s.index < (state.completedLen || 0) - 30) return null;
+  return s;
+}
+
+// 損切り・利確の価格もチャートの縦軸の表示範囲に含める(はみ出して見えなくなるのを防ぐ)
+candleSeries.applyOptions({
+  autoscaleInfoProvider: (original) => {
+    const res = original();
+    const s = activePlanSignal();
+    if (res && s) {
+      res.priceRange.minValue = Math.min(res.priceRange.minValue, s.sl, s.tp);
+      res.priceRange.maxValue = Math.max(res.priceRange.maxValue, s.sl, s.tp);
+    }
+    return res;
+  },
+});
+
+// 最新の進行中シグナルの「売買計画」(エントリー・損切り・利確)をチャート上に描く
+function drawPlan() {
+  const s = activePlanSignal();
+  if (!s) return;
+  const ts = mainChart.timeScale();
+  const rect = overlayCanvas.getBoundingClientRect();
+  let x0 = ts.timeToCoordinate(s.time);
+  if (x0 == null) x0 = 0;
+  let axisW = 58;
+  try { const w = mainChart.priceScale("right").width(); if (w) axisW = w; } catch (e) { /* 古い版では既定値 */ }
+  const x1 = rect.width - axisW - 2;
+  if (x1 <= x0) return;
+  const yE = candleSeries.priceToCoordinate(s.entry);
+  const yS = candleSeries.priceToCoordinate(s.sl);
+  const yT = candleSeries.priceToCoordinate(s.tp);
+  if (yE == null || yS == null || yT == null) return;
+  octx.fillStyle = "rgba(240,84,84,0.14)";
+  octx.fillRect(x0, Math.min(yE, yS), x1 - x0, Math.abs(yS - yE));
+  octx.fillStyle = "rgba(38,194,129,0.14)";
+  octx.fillRect(x0, Math.min(yE, yT), x1 - x0, Math.abs(yT - yE));
+  const line = (y, color, dash) => { octx.strokeStyle = color; octx.lineWidth = 1.4; octx.setLineDash(dash); octx.beginPath(); octx.moveTo(x0, y); octx.lineTo(x1, y); octx.stroke(); octx.setLineDash([]); };
+  line(yE, "#3d8bfd", []); line(yS, "#f05454", [5, 4]); line(yT, "#26c281", [5, 4]);
+  // 線の端に短いラベル(詳細は左上の要約パネル)
+  octx.font = "bold 10px -apple-system, sans-serif";
+  const buy = s.dir === "buy";
+  const tag = (txt, x, y, color, align) => { octx.fillStyle = color; octx.textAlign = align; octx.textBaseline = "alphabetic"; octx.fillText(txt, x, y); };
+  tag(`利確 ${fmtPrice(s.tp)}`, x1 - 3, buy ? yT - 3 : yT + 11, "#26c281", "right");
+  tag(`損切り ${fmtPrice(s.sl)}`, x1 - 3, buy ? yS + 11 : yS - 3, "#f05454", "right");
+  tag(`IN ${fmtPrice(s.entry)}`, Math.max(x0, 4) + 3, buy ? yE - 3 : yE + 11, "#7fb4ff", "left");
+  // 要約パネル(左上)
+  const lines = [
+    `${buy ? "▲ 買い" : "▼ 売り"}候補  条件 ${s.score}/${s.total}  RR ${s.rr.toFixed(1)}`,
+    `損切り ${signedPips(-s.slPips)} / 利確 ${signedPips(s.tpPips)}`,
+    s.lot > 0 ? `推奨 ${s.lot.toFixed(2)}ロット(損失 ${fmtYen(s.riskYen)})` : "ロット不足",
+  ];
+  if (s.rr < 1) lines.push("⚠ 利確までの余地が小さい(見送り検討)");
+  octx.font = "11px -apple-system, sans-serif";
+  const w = Math.max(...lines.map(t => octx.measureText(t).width)) + 12, h = lines.length * 15 + 8;
+  octx.fillStyle = "rgba(15,23,32,0.86)"; octx.fillRect(6, 6, w, h);
+  octx.strokeStyle = buy ? "#26c281" : "#f05454"; octx.lineWidth = 1; octx.setLineDash([]); octx.strokeRect(6, 6, w, h);
+  octx.textAlign = "left"; octx.fillStyle = "#e7edf3";
+  lines.forEach((t, k) => octx.fillText(t, 12, 6 + 16 + k * 15));
+}
+
+function runEntrySignalDetection() {
+  if (!state.candles.length) return;
+  const cs = completedCandles(state.candles, state.timeframe);
+  state.completedLen = cs.length;
+  const h = state.htf;
+  const key = [state.timeframe, cs.length, cs.length ? cs[cs.length - 1].time : 0,
+    h ? h.tf + h.candles.length + h.fetchedAt : "", getBalance(), getRiskPct(), getSrCount(), getSrTolerancePct()].join("|");
+  if (key !== state.sigKey) {
+    state.sigKey = key;
+    state.signals = cs.length >= 80 ? replaySignals(cs) : [];
+    // 新しく確定した足に出たシグナルだけ通知(起動直後に古いものを大量に通知しない)
+    const notifyKeys = new Set(state.notifiedSignalKeys);
+    let changed = false;
+    const curSec = TF_SEC[state.timeframe];
+    for (const s of state.signals) {
+      if (s.index !== cs.length - 1) continue;
+      if (Date.now() / 1000 - s.closeTime > 3 * curSec) continue;
+      const k = `${s.type}_${s.time}`;
+      if (notifyKeys.has(k)) continue;
+      notifyKeys.add(k); changed = true;
+      if (getSignalNotify()) {
+        notifyUser("USDJPY エントリー候補", `${s.dir === "buy" ? "買い" : "売り"}:${s.label} 条件${s.score}/${s.total} 目安${fmtPrice(s.entry)} 損切り${fmtPrice(s.sl)} 利確${fmtPrice(s.tp)}`);
+      }
+    }
+    if (changed) {
+      state.notifiedSignalKeys = Array.from(notifyKeys).slice(-300);
+      saveJSON(LS.notifiedSignalKeys, state.notifiedSignalKeys);
+    }
+  }
+  updateMarkers();
+  renderSignalList();
+  renderSignalStats();
+  drawOverlay();
+}
+
+// 上位足データ(方向・節目の確認用)。取得は5分に1回までに抑えてAPI枠を節約する。失敗しても本体の更新は止めない。
+async function ensureHtf() {
+  const tf = HTF_MAP[state.timeframe];
+  if (!tf) { state.htf = null; return; }
+  const h = state.htf;
+  if (h && h.tf === tf && Date.now() - h.fetchedAt < 300000) return;
+  try {
+    const candles = await fetchCandles(tf);
+    state.htf = { tf, candles, fetchedAt: Date.now(), memo: new Map() };
+  } catch (e) {
+    console.warn("上位足の取得に失敗(次回再試行)", e);
+    if (!(h && h.tf === tf)) state.htf = null;
+  }
 }
 
 // ヘッダーのライブ時計。1秒ごとに現在時刻を更新し、シグナル一覧の「◯分前」表示もこれと同じ
@@ -1049,33 +1450,6 @@ function updateClock() {
   const dateEl = document.getElementById("live-date");
   if (clockEl) clockEl.textContent = now.toLocaleTimeString("ja-JP", { hour12: false });
   if (dateEl) dateEl.textContent = now.toLocaleDateString("ja-JP", { month: "numeric", day: "numeric", weekday: "short" });
-}
-
-function runEntrySignalDetection() {
-  if (!state.candles.length) return;
-  const signals = detectEntrySignals(state.candles, detected.levels || [], detected.trendlines || [], detected.channel, detected.ranges || []);
-  if (!signals.length) return;
-
-  const notifyKeys = new Set(state.notifiedSignalKeys);
-  let changed = false;
-  for (const s of signals) {
-    const key = `${s.type}_${s.time}`;
-    if (notifyKeys.has(key)) continue; // 同じ足・同じ種別の重複発火を防止
-    notifyKeys.add(key);
-    state.entrySignals.unshift(s);
-    changed = true;
-    if (getSignalNotify()) {
-      notifyUser("USDJPY エントリーシグナル", s.label);
-    }
-  }
-  if (changed) {
-    state.entrySignals = state.entrySignals.slice(0, 30);
-    // 通知済みキーも際限なく増えないよう直近300件に制限
-    state.notifiedSignalKeys = Array.from(notifyKeys).slice(-300);
-    saveJSON(LS.entrySignals, state.entrySignals);
-    saveJSON(LS.notifiedSignalKeys, state.notifiedSignalKeys);
-    renderSignalList();
-  }
 }
 
 document.getElementById("signal-notify-toggle").addEventListener("change", (e) => {
@@ -1122,6 +1496,9 @@ const OVERLAY_DEFS = [
   { key: "trend", label: "トレンドライン" },
   { key: "range", label: "レンジ" },
   { key: "channel", label: "チャネル" },
+  { key: "plan", label: "売買計画" },
+  { key: "marks", label: "シグナル印" },
+  { key: "weak", label: "弱い候補も表示" },
 ];
 function buildChips() {
   const wrap = document.getElementById("overlay-chips");
@@ -1145,6 +1522,8 @@ function openSettings() {
   document.getElementById("refresh-interval").value = String(getRefreshMs());
   document.getElementById("sr-count").value = String(getSrCount());
   document.getElementById("sr-tolerance").value = String(getSrTolerancePct());
+  document.getElementById("balance-input").value = String(getBalance());
+  document.getElementById("risk-input").value = String(getRiskPct());
   document.getElementById("settings-backdrop").classList.add("open");
 }
 function closeSettings() { document.getElementById("settings-backdrop").classList.remove("open"); }
@@ -1159,6 +1538,8 @@ document.getElementById("settings-save").addEventListener("click", () => {
   localStorage.setItem(LS.refreshMs, document.getElementById("refresh-interval").value);
   localStorage.setItem(LS.srCount, document.getElementById("sr-count").value);
   localStorage.setItem(LS.srTolerance, document.getElementById("sr-tolerance").value);
+  localStorage.setItem(LS.balance, document.getElementById("balance-input").value);
+  localStorage.setItem(LS.riskPct, document.getElementById("risk-input").value);
   closeSettings();
   loadAll();
   refreshPriceOnly();

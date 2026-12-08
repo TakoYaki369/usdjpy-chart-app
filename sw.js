@@ -1,6 +1,6 @@
 // 簡易Service Worker: アプリの外殻(HTML/CSS/JS)だけをキャッシュしてオフライン起動を可能にする。
 // 価格データ自体はキャッシュしない(常に最新を取得する)。
-const CACHE_NAME = "usdjpy-chart-shell-v1";
+const CACHE_NAME = "usdjpy-chart-shell-v2";
 const SHELL_FILES = [
   "./",
   "./index.html",
